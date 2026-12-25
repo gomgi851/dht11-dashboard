@@ -1,0 +1,634 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DHT11 온습도 모니터</title>
+<style>
+/* 옛날 BIOS 설정 화면 스타일 · 글꼴: NeoDunggeunmo(네오둥근모) */
+.viz-root {
+  color-scheme: dark;
+  --bios-blue: #0000aa;
+  --surface-0: #0000aa;
+  --surface-1: #0000aa;
+  --surface-2: #0000aa;
+  --line: #aaaaaa;              /* 이중선 테두리 */
+  --ink: #ffffff;               /* 축선·마커 테두리 */
+  --grid: #3a3ad0;
+  --text-primary: #ffffff;
+  --text-secondary: #aaaaaa;
+  --yellow: #ffff55;            /* 메뉴 글자 */
+  --select-bg: #aa0000;         /* 선택 막대 */
+  --series-temp: #ff5f5f;       /* 검증: 파란 배경 대비·CVD 통과 */
+  --series-hum:  #16acbc;
+  --status-good: #55ff55;
+  --status-critical: #ff5555;
+}
+* { box-sizing: border-box; }
+html { margin: 0; background: #000066; }
+body.viz-root {
+  background: var(--bios-blue); color: var(--text-primary);
+  font-family: "NeoDunggeunmo", "Neo둥근모", monospace;
+  font-size: 16px; line-height: 24px; font-weight: normal; font-synthesis: none;
+  -webkit-font-smoothing: none;
+  max-width: 1400px; margin: 0 auto; min-height: 100vh; padding: 0 0 16px;
+  box-shadow: 0 0 0 1px #000044, 0 0 48px #00002a;
+}
+button, select, table, pre { font: inherit; }
+::selection { background: var(--select-bg); color: #fff; }
+
+/* 맨 위 제목 줄 */
+.titlebar { text-align: center; color: #fff; padding: 4px 8px; letter-spacing: 1px; }
+
+/* 이중선 상자 */
+.box { border: 4px double var(--line); margin: 0 8px; position: relative; }
+.box + .box { border-top: none; }
+.box-title {
+  position: absolute; top: -14px; left: 50%; transform: translateX(-50%);
+  background: var(--bios-blue); color: #fff; padding: 0 8px; white-space: nowrap; line-height: 24px;
+}
+.box.titled { margin-top: 20px; border-top: 4px double var(--line); }
+
+/* 메인 메뉴: 좌우 두 칸 */
+.menu { display: grid; grid-template-columns: 1fr 1fr; }
+.menu > .col { padding: 16px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+.menu > .col + .col { border-left: 4px double var(--line); }
+@media (max-width: 720px) { .menu { grid-template-columns: 1fr; } .menu > .col + .col { border-left: none; border-top: 4px double var(--line); } }
+
+.item { color: var(--yellow); display: flex; align-items: baseline; gap: 8px; padding: 0 8px; }
+.item .arrow { color: var(--yellow); width: 16px; flex: none; }
+.item .name { white-space: nowrap; }
+.item .lead { flex: 1; border-bottom: 2px dotted #5555ff; transform: translateY(-6px); min-width: 16px; }
+.item .val { color: #fff; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.item .val small { color: var(--text-secondary); font-size: 16px; }
+.item.sub { color: var(--text-secondary); padding-left: 32px; }
+.item .sw { width: 16px; height: 16px; flex: none; align-self: center; }
+
+.meter { display: flex; gap: 2px; height: 16px; margin: 0 8px 0 32px; }
+.meter i { flex: 1; background: #1a1a8a; }
+
+/* 메뉴 항목처럼 생긴 버튼 */
+button.mi, select.mi {
+  all: unset; box-sizing: border-box; cursor: pointer; display: flex; gap: 8px; align-items: baseline;
+  color: var(--yellow); padding: 0 8px; font-family: inherit; font-size: 16px; line-height: 24px; width: 100%;
+}
+button.mi::before { content: "▶"; width: 16px; flex: none; }
+button.mi .key { margin-left: auto; color: var(--text-secondary); }
+button.mi:hover:not(:disabled), button.mi:focus-visible,
+select.mi:hover, select.mi:focus-visible { background: var(--select-bg); color: #fff; }
+button.mi:hover:not(:disabled) .key, button.mi:focus-visible .key { color: #fff; }
+button.mi:disabled { color: #6b6bd6; cursor: default; }
+button.mi:disabled::before { content: " "; }
+.rangewrap { display: flex; align-items: baseline; color: var(--yellow); padding: 0 8px; gap: 8px; }
+.rangewrap .arrow { width: 16px; }
+select.mi { width: auto; flex: 1; padding: 0 4px; appearance: none; }
+select.mi option { background: var(--bios-blue); color: #fff; }
+
+/* 도움말 줄 */
+.help { display: grid; grid-template-columns: 1fr 1fr; padding: 8px 16px; color: #fff; }
+.help span b { font-weight: normal; color: #fff; display: inline-block; min-width: 56px; }
+@media (max-width: 720px) { .help { grid-template-columns: 1fr; } }
+
+/* 상태/설명 줄 */
+.statusline { text-align: center; color: var(--yellow); padding: 12px 16px; min-height: 48px; }
+.statusline .dot { display: inline-block; width: 12px; height: 12px; margin-right: 8px; background: var(--text-secondary); vertical-align: 0; }
+.statusline.on .dot { background: var(--status-good); animation: blink 1s steps(2) infinite; }
+.statusline.err { color: var(--status-critical); }
+.statusline.err .dot { background: var(--status-critical); }
+@keyframes blink { 50% { opacity: 0; } }
+
+/* 차트: 온도·습도 좌우 두 칸 (좁은 화면에선 위아래) */
+.charts { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin: 0 8px; }
+.charts > .box { margin: 20px 0 0; min-width: 0; }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; gap: 0; } }
+
+/* PC Health Status */
+.hw { color: #fff; padding: 0 8px; margin-top: 4px; }
+.hw:first-child { margin-top: 0; }
+.tag { display: inline-block; min-width: 56px; text-align: center; }
+.tag.ok { color: var(--status-good); }
+.tag.warn { color: var(--yellow); }
+.tag.hot { color: #fff; background: var(--status-critical); }
+.meter.lvl-ok i.on { background: var(--status-good) !important; }
+.meter.lvl-warn i.on { background: var(--yellow) !important; }
+.meter.lvl-hot i.on { background: var(--status-critical) !important; }
+.meter.lvl-none i.on { background: var(--line) !important; }
+.tsw { display: inline-block; width: 12px; height: 12px; margin-right: 6px; vertical-align: -1px; }
+.legend { display: flex; gap: 24px; justify-content: flex-end; padding: 16px 16px 0; color: #fff; }
+.legend + .card { padding-top: 4px; }
+.pcnote { text-align: center; color: var(--text-secondary); padding: 0 16px 12px; }
+.pcnote.err { color: var(--status-critical); padding-top: 16px; }
+.card { padding: 16px 12px 4px; }
+svg.chart { width: 100%; height: clamp(240px, 28vh, 320px); display: block; touch-action: none; shape-rendering: crispEdges; }
+svg.chart text { fill: var(--text-secondary); font-family: "NeoDunggeunmo", monospace; font-size: 16px; }
+svg.chart path.line { shape-rendering: geometricPrecision; }
+.tip {
+  position: absolute; pointer-events: none; background: #aaaaaa; color: #000;
+  border: 4px double #000; box-shadow: 8px 8px 0 #000; padding: 2px 8px;
+  white-space: nowrap; display: none; font-variant-numeric: tabular-nums; z-index: 2;
+}
+.tip b { font-weight: normal; color: #000; }
+
+/* 표·로그 */
+details summary { cursor: pointer; color: var(--yellow); padding: 8px 16px; list-style: none; }
+details summary::-webkit-details-marker { display: none; }
+details summary::before { content: "▶ "; }
+details[open] summary::before { content: "▼ "; }
+details summary:hover { background: var(--select-bg); color: #fff; }
+.scroll { max-height: 240px; overflow: auto; padding: 0 16px 12px; }
+table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 0 16px; }
+th:first-child, td:first-child { text-align: left; }
+th { color: var(--yellow); font-weight: normal; position: sticky; top: 0; background: var(--bios-blue); border-bottom: 2px solid var(--line); }
+pre#log { margin: 0; padding: 0 16px 12px; max-height: 240px; overflow: auto; color: var(--text-secondary); }
+.warn { margin: 8px; padding: 8px 16px; background: #aa0000; color: #fff; display: none; text-align: center; }
+::-webkit-scrollbar { width: 12px; } ::-webkit-scrollbar-track { background: #00007a; } ::-webkit-scrollbar-thumb { background: var(--line); }
+</style>
+</head>
+<body class="viz-root">
+<div class="titlebar">ESP32 Sensor Setup Utility - DHT11 온습도 모니터</div>
+
+<div class="warn" id="noSerial">!! 이 브라우저는 Web Serial을 지원하지 않습니다. Chrome 또는 Edge로 열어 주세요 !!</div>
+
+<div class="box">
+  <div class="menu">
+    <div class="col">
+      <div class="item"><span class="sw" style="background:var(--series-temp)"></span><span class="name">현재 온도</span><span class="lead"></span><span class="val" id="tNow">--<small> °C</small></span></div>
+      <div class="meter" id="tMeter"></div>
+      <div class="item sub"><span class="name">구간 최저/최고</span><span class="lead"></span><span class="val" id="tMm">-- / --</span></div>
+      <div class="item"><span class="sw" style="background:var(--series-hum)"></span><span class="name">현재 습도</span><span class="lead"></span><span class="val" id="hNow">--<small> %</small></span></div>
+      <div class="meter" id="hMeter"></div>
+      <div class="item sub"><span class="name">구간 최저/최고</span><span class="lead"></span><span class="val" id="hMm">-- / --</span></div>
+      <div class="item"><span class="arrow">▶</span><span class="name">측정 횟수</span><span class="lead"></span><span class="val" id="count">0</span></div>
+      <div class="item sub"><span class="name">마지막 수신</span><span class="lead"></span><span class="val" id="lastAt">--:--:--</span></div>
+    </div>
+    <div class="col">
+      <button class="mi" id="btnConnect">ESP32 연결 (COM3)<span class="key">C</span></button>
+      <button class="mi" id="btnDisconnect" disabled>연결 해제<span class="key">Esc</span></button>
+      <div class="rangewrap"><span class="arrow">▶</span>표시 구간
+        <select class="mi" id="range" aria-label="표시 구간">
+          <option value="60">[ 최근 1분 ]</option>
+          <option value="600" selected>[ 최근 10분 ]</option>
+          <option value="3600">[ 최근 1시간 ]</option>
+          <option value="0">[ 전체 ]</option>
+        </select>
+      </div>
+      <button class="mi" id="btnCsv">CSV 저장<span class="key">F10</span></button>
+      <button class="mi" id="btnClear">데이터 초기화<span class="key">Del</span></button>
+    </div>
+  </div>
+</div>
+<div class="box help">
+  <span><b>C</b> : ESP32 연결</span><span><b>← →</b> : 표시 구간 변경</span>
+  <span><b>Esc</b> : 연결 해제</span><span><b>F10</b> : CSV 저장 &nbsp; <b>Del</b> : 초기화</span>
+</div>
+<div class="box">
+  <div class="statusline" id="status"><span class="dot"></span><span id="statusText">연결 안 됨 - C 키 또는 "ESP32 연결"을 누르세요</span></div>
+</div>
+
+<div class="box titled">
+  <div class="box-title">PC Health Status</div>
+  <div class="menu" id="pcHealth">
+    <div class="col" id="pcCol1"></div>
+    <div class="col" id="pcCol2"></div>
+  </div>
+  <div class="pcnote" id="pcNote">LibreHardwareMonitor 연결 중...</div>
+</div>
+
+<div class="charts">
+<div class="box titled">
+  <div class="box-title">CPU · GPU 온도 (°C)</div>
+  <div class="legend"><span><span class="tsw" style="background:#dc7f14"></span>CPU</span><span><span class="tsw" style="background:#b07af8"></span>GPU</span></div>
+  <div class="card"><svg class="chart" id="chartPcT" role="img" aria-label="CPU와 GPU 온도 추이 그래프"></svg></div>
+  <div class="tip" id="tipPcT"></div>
+</div>
+<div class="box titled">
+  <div class="box-title">메모리 사용률 (%)</div>
+  <div class="card"><svg class="chart" id="chartMem" role="img" aria-label="메모리 사용률 추이 그래프"></svg></div>
+  <div class="tip" id="tipMem"></div>
+</div>
+</div>
+
+<div class="charts">
+<div class="box titled">
+  <div class="box-title">온도 (°C)</div>
+  <div class="card"><svg class="chart" id="chartT" role="img" aria-label="온도 추이 그래프"></svg></div>
+  <div class="tip" id="tipT"></div>
+</div>
+<div class="box titled">
+  <div class="box-title">습도 (%)</div>
+  <div class="card"><svg class="chart" id="chartH" role="img" aria-label="습도 추이 그래프"></svg></div>
+  <div class="tip" id="tipH"></div>
+</div>
+</div>
+
+<div class="box titled">
+  <div class="box-title">기록</div>
+  <details>
+    <summary>데이터 표 (최근 50개)</summary>
+    <div class="scroll"><table><thead><tr><th>시각</th><th>온도 (°C)</th><th>습도 (%)</th></tr></thead><tbody id="tbody"></tbody></table></div>
+  </details>
+  <details>
+    <summary>시리얼 원본 로그</summary>
+    <pre id="log"></pre>
+  </details>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const data = [];               // {t: ms, temp, hum}
+
+// ── 새로고침해도 데이터 유지: 브라우저 localStorage에 저장 ──
+const STORE_KEY = 'dht11_dashboard_v1';
+const MAX_POINTS = 50000;      // 2초 간격 기준 약 28시간 분량 (약 2MB)
+let saveTimer = null;
+function loadData() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(STORE_KEY) || '[]');
+    for (const [t, temp, hum] of arr) data.push({ t, temp, hum });
+  } catch { /* 손상된 저장값은 무시 */ }
+}
+function saveData() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    if (data.length > MAX_POINTS) data.splice(0, data.length - MAX_POINTS);
+    try { localStorage.setItem(STORE_KEY, JSON.stringify(data.map(d => [d.t, d.temp, d.hum]))); }
+    catch (e) { setStatus('저장 공간 부족 - CSV로 저장 후 초기화하세요', 'err'); }
+  }, 500);
+}
+window.addEventListener('beforeunload', () => {
+  clearTimeout(saveTimer);
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(data.map(d => [d.t, d.temp, d.hum]))); } catch {}
+});
+let port = null, reader = null, keepReading = false;
+let hoverTime = null;          // shared crosshair across both charts
+
+if (!('serial' in navigator)) { $('noSerial').style.display = 'block'; $('btnConnect').disabled = true; }
+
+function setStatus(text, cls) {
+  $('statusText').textContent = text;
+  $('status').className = 'statusline' + (cls ? ' ' + cls : '');
+}
+
+// Accepts "Humidity: 45 %  |  Temp: 23.0 C ..." (dht11_test.ino) or "23.0,45" or JSON {"t":..,"h":..}
+function parseLine(line) {
+  let m = line.match(/Humidity:\s*([-\d.]+).*?Temp:\s*([-\d.]+)/i);
+  if (m) return { hum: +m[1], temp: +m[2] };
+  m = line.match(/^\s*([-\d.]+)\s*,\s*([-\d.]+)\s*$/);
+  if (m) return { temp: +m[1], hum: +m[2] };
+  try { const j = JSON.parse(line); if ('t' in j && 'h' in j) return { temp: +j.t, hum: +j.h }; } catch {}
+  return null;
+}
+
+function logLine(s) {
+  const el = $('log');
+  el.textContent += s + '\n';
+  if (el.textContent.length > 20000) el.textContent = el.textContent.slice(-15000);
+  el.scrollTop = el.scrollHeight;
+}
+
+async function connect() {
+  try {
+    port = await navigator.serial.requestPort({ filters: [{ usbVendorId: 0x10c4 }] }).catch(() => navigator.serial.requestPort());
+    await port.open({ baudRate: 115200 });
+  } catch (e) {
+    setStatus('연결 실패: ' + e.message, 'err'); port = null; return;
+  }
+  setStatus('수신 대기 중…', 'on');
+  $('btnConnect').disabled = true; $('btnDisconnect').disabled = false;
+  keepReading = true;
+  const decoder = new TextDecoder();
+  let buf = '';
+  while (port && port.readable && keepReading) {
+    reader = port.readable.getReader();
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf('\n')) >= 0) {
+          const line = buf.slice(0, i).replace(/\r$/, '');
+          buf = buf.slice(i + 1);
+          if (!line.trim()) continue;
+          logLine(line);
+          const r = parseLine(line);
+          if (r && Number.isFinite(r.temp) && Number.isFinite(r.hum)) {
+            data.push({ t: Date.now(), temp: r.temp, hum: r.hum });
+            saveData();
+            setStatus('수신 중', 'on');
+            render();
+          } else if (/failed/i.test(line)) {
+            setStatus('센서 읽기 실패 – 배선 확인', 'err');
+          }
+        }
+      }
+    } catch (e) {
+      setStatus('읽기 오류: ' + e.message, 'err'); keepReading = false;
+    } finally {
+      reader.releaseLock();
+    }
+  }
+}
+
+async function disconnect() {
+  keepReading = false;
+  try { if (reader) await reader.cancel(); } catch {}
+  try { if (port) await port.close(); } catch {}
+  port = null;
+  $('btnConnect').disabled = false; $('btnDisconnect').disabled = true;
+  setStatus('연결 안 됨 - C 키 또는 "ESP32 연결"을 누르세요');
+}
+
+$('btnConnect').onclick = connect;
+$('btnDisconnect').onclick = disconnect;
+$('range').onchange = render;
+$('btnClear').onclick = () => {
+  if (data.length && !confirm(`저장된 데이터 ${data.length}개를 모두 지울까요? (먼저 F10으로 CSV 저장 권장)`)) return;
+  data.length = 0; localStorage.removeItem(STORE_KEY); render();
+};
+$('btnCsv').onclick = () => {
+  const rows = ['time,temperature_c,humidity_pct', ...data.map(d => `${new Date(d.t).toISOString()},${d.temp},${d.hum}`)];
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' }));
+  a.download = 'dht11_' + new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-') + '.csv';
+  a.click();
+};
+
+const pad = n => String(n).padStart(2, '0');
+const fmtTime = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`; };
+
+function visible() {
+  const sec = +$('range').value;
+  if (!sec || !data.length) return data;
+  const from = data[data.length - 1].t - sec * 1000;
+  return data.filter(d => d.t >= from);
+}
+
+// 세로축: 값 주변에 여유를 두고, 최소 범위(minSpan)는 항상 보이게. 눈금 간격은 1 이상 정수.
+function yScale(min, max, minSpan, floor, ceil, n = 5) {
+  const pad = Math.max((max - min) * 0.2, (minSpan - (max - min)) / 2);
+  let lo = min - pad, hi = max + pad;
+  if (lo < floor) { hi += floor - lo; lo = floor; }
+  if (hi > ceil)  { lo -= hi - ceil; hi = ceil; lo = Math.max(lo, floor); }
+  const raw = (hi - lo) / n, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = Math.max(1, [1, 2, 5, 10].map(s => s * mag).find(s => s >= raw));
+  lo = Math.max(floor, Math.floor(lo / step) * step);
+  hi = Math.min(ceil, Math.ceil(hi / step) * step);
+  const ticks = []; for (let v = lo; v <= hi + step / 2; v += step) ticks.push(+v.toFixed(6));
+  return { lo, hi, ticks };
+}
+
+const AXIS = {
+  temp: { minSpan: 10, floor: -10, ceil: 60 },   // 방 온도: 최소 10°C 범위
+  hum:  { minSpan: 20, floor: 0,   ceil: 100 },  // 습도: 최소 20% 범위
+  pcT:  { minSpan: 20, floor: 0,   ceil: 120 },  // CPU·GPU 온도: 최소 20°C 범위
+  mem:  { minSpan: 20, floor: 0,   ceil: 100 },  // 메모리: 최소 20% 범위
+};
+
+// 선 그래프 공통: series = [{ key, color, label }] (여러 줄이면 끝에 이름표 붙임)
+function drawLines(svgId, tipId, pts, series, ax, unit, digits, emptyMsg) {
+  const svg = $(svgId), tip = $(tipId);
+  const W = svg.clientWidth || 800, H = svg.clientHeight || 240;
+  const multi = series.length > 1;
+  const m = { l: 44, r: multi ? 116 : 72, t: 12, b: 28 };
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
+  if (pts.length === 0) {
+    svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${emptyMsg}</text>`;
+    tip.style.display = 'none'; svg._x = null; return;
+  }
+  const vals = pts.flatMap(p => series.map(se => p[se.key])).filter(Number.isFinite);
+  if (!vals.length) { svg.innerHTML = `<text x="${W / 2}" y="${H / 2}" text-anchor="middle">${emptyMsg}</text>`; tip.style.display = 'none'; svg._x = null; return; }
+  const { lo, hi, ticks } = yScale(Math.min(...vals), Math.max(...vals), ax.minSpan, ax.floor, ax.ceil);
+  const t0 = pts[0].t, t1 = Math.max(pts[pts.length - 1].t, t0 + 1000);
+  const x = t => Math.round(m.l + (t - t0) / (t1 - t0) * (W - m.l - m.r));
+  const y = v => Math.round(m.t + (1 - (v - lo) / (hi - lo)) * (H - m.t - m.b));
+  let s = '';
+  for (const v of ticks) {
+    s += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--grid)" stroke-width="2" stroke-dasharray="2 4"/>`;
+    s += `<text x="${m.l - 8}" y="${y(v) + 6}" text-anchor="end">${v}</text>`;
+  }
+  s += `<line x1="${m.l}" x2="${W - m.r}" y1="${H - m.b}" y2="${H - m.b}" stroke="var(--ink)" stroke-width="2"/>`;
+  const nx = Math.max(1, Math.min(6, pts.length, Math.floor((W - m.l - m.r) / 96)));
+  for (let i = 0; i < nx; i++) {
+    const tt = t0 + (t1 - t0) * (nx === 1 ? 0 : i / (nx - 1));
+    s += `<text x="${x(tt)}" y="${H - 6}" text-anchor="${i === 0 ? 'start' : i === nx - 1 ? 'end' : 'middle'}">${fmtTime(tt)}</text>`;
+  }
+  const last = pts[pts.length - 1];
+  const labels = [];
+  for (const se of series) {
+    // 10초 넘게 끊긴 구간(연결 해제·새로고침)은 선을 잇지 않음
+    let d = '', prev = null;
+    for (const p of pts) {
+      if (!Number.isFinite(p[se.key])) { prev = null; continue; }
+      d += `${prev && p.t - prev.t <= 10000 ? 'L' : 'M'}${x(p.t)},${y(p[se.key])}`; prev = p;
+    }
+    s += `<path class="line" d="${d}" fill="none" stroke="${se.color}" stroke-width="2" stroke-linejoin="miter"/>`;
+    if (Number.isFinite(last[se.key])) {
+      const lx = x(last.t), ly = y(last[se.key]);
+      s += `<rect x="${lx - 5}" y="${ly - 5}" width="10" height="10" fill="${se.color}" stroke="var(--ink)" stroke-width="2"/>`;
+      labels.push({ y: ly + 6, text: `${multi ? se.label + ' ' : ''}${last[se.key].toFixed(digits)}${unit}`, x: lx + 10 });
+    }
+  }
+  // 끝 이름표가 겹치면 위아래로 벌리기
+  labels.sort((a, b) => a.y - b.y);
+  for (let i = 1; i < labels.length; i++) if (labels[i].y - labels[i - 1].y < 18) labels[i].y = labels[i - 1].y + 18;
+  for (const lb of labels) s += `<text x="${lb.x}" y="${lb.y}" style="fill:var(--text-primary)">${lb.text}</text>`;
+
+  if (hoverTime !== null) {
+    let best = pts[0];
+    for (const p of pts) if (Math.abs(p.t - hoverTime) < Math.abs(best.t - hoverTime)) best = p;
+    const hx = x(best.t);
+    s += `<line x1="${hx}" x2="${hx}" y1="${m.t}" y2="${H - m.b}" stroke="var(--text-secondary)" stroke-width="2" stroke-dasharray="2 4"/>`;
+    let topY = H;
+    for (const se of series) if (Number.isFinite(best[se.key])) {
+      const hy = y(best[se.key]); topY = Math.min(topY, hy);
+      s += `<rect x="${hx - 6}" y="${hy - 6}" width="12" height="12" fill="${se.color}" stroke="var(--ink)" stroke-width="2"/>`;
+    }
+    tip.innerHTML = `${fmtTime(best.t)}` + series.map(se =>
+      `<br>${multi ? `<span class="tsw" style="background:${se.color}"></span>${se.label} ` : ''}<b>${Number.isFinite(best[se.key]) ? best[se.key].toFixed(digits) : '--'} ${unit}</b>`).join('');
+    tip.style.display = 'block';
+    const sr = svg.getBoundingClientRect(), cr = tip.parentElement.getBoundingClientRect();
+    const px = sr.left - cr.left + hx * (sr.width / W), py = sr.top - cr.top + topY * (sr.height / H);
+    const tw = tip.offsetWidth;
+    tip.style.left = (px + 14 + tw > cr.width ? px - 14 - tw : px + 14) + 'px';
+    tip.style.top = Math.max(4, py - tip.offsetHeight - 10) + 'px';
+  } else tip.style.display = 'none';
+
+  s += `<rect x="${m.l}" y="0" width="${W - m.l - m.r}" height="${H}" fill="transparent" class="hit"/>`;
+  svg.innerHTML = s;
+  svg._x = { m, t0, t1, W };
+}
+
+function onMove(e) {
+  const svg = e.currentTarget, g = svg._x; if (!g) return;
+  const r = svg.getBoundingClientRect();
+  const px = (e.clientX - r.left) * (g.W / r.width);
+  hoverTime = g.t0 + (px - g.m.l) / (g.W - g.m.l - g.m.r) * (g.t1 - g.t0);
+  drawBoth();
+}
+for (const id of ['chartT', 'chartH', 'chartPcT', 'chartMem']) {
+  $(id).addEventListener('pointermove', onMove);
+  $(id).addEventListener('pointerleave', () => { hoverTime = null; drawBoth(); });
+}
+
+const COLORS = { cpu: '#dc7f14', gpu: '#b07af8', mem: '#e0609e' };   // 파란 배경 대비·색각 검증 통과
+function drawBoth() {
+  const waitEsp = '데이터 대기 중... ▶ ESP32 연결을 누르세요';
+  const pts = visible();
+  drawLines('chartT', 'tipT', pts, [{ key: 'temp', color: 'var(--series-temp)' }], AXIS.temp, '°C', 1, waitEsp);
+  drawLines('chartH', 'tipH', pts, [{ key: 'hum', color: 'var(--series-hum)' }], AXIS.hum, '%', 0, waitEsp);
+  const waitPc = 'LibreHardwareMonitor 대기 중...';
+  const pp = visiblePc();
+  drawLines('chartPcT', 'tipPcT', pp, [{ key: 'cpu', color: COLORS.cpu, label: 'CPU' }, { key: 'gpu', color: COLORS.gpu, label: 'GPU' }], AXIS.pcT, '°C', 0, waitPc);
+  drawLines('chartMem', 'tipMem', pp, [{ key: 'mem', color: COLORS.mem }], AXIS.mem, '%', 1, waitPc);
+}
+
+function setMeter(id, v, lo, hi, colorVar) {
+  const n = 20, on = Math.round(Math.max(0, Math.min(1, (v - lo) / (hi - lo))) * n);
+  $(id).innerHTML = Array.from({ length: n }, (_, i) => `<i style="background:${i < on ? `var(${colorVar})` : '#1a1a8a'}"></i>`).join('');
+}
+
+function render() {
+  drawBoth();
+  const pts = visible();
+  if (data.length) {
+    const last = data[data.length - 1];
+    $('tNow').innerHTML = `${last.temp.toFixed(1)}<small> °C</small>`;
+    $('hNow').innerHTML = `${last.hum.toFixed(0)}<small> %</small>`;
+    setMeter('tMeter', last.temp, 0, 50, '--series-temp');   // DHT11 측정 범위 0~50°C
+    setMeter('hMeter', last.hum, 0, 100, '--series-hum');
+    const tv = pts.map(p => p.temp), hv = pts.map(p => p.hum);
+    $('tMm').textContent = `${Math.min(...tv).toFixed(1)} / ${Math.max(...tv).toFixed(1)}`;
+    $('hMm').textContent = `${Math.min(...hv).toFixed(0)} / ${Math.max(...hv).toFixed(0)}`;
+    $('lastAt').textContent = fmtTime(last.t);
+  } else {
+    $('tNow').innerHTML = '--<small> °C</small>'; $('hNow').innerHTML = '--<small> %</small>';
+    setMeter('tMeter', 0, 0, 1, '--series-temp'); setMeter('hMeter', 0, 0, 1, '--series-hum');
+    $('tMm').textContent = '-- / --'; $('hMm').textContent = '-- / --'; $('lastAt').textContent = '--:--:--';
+  }
+  $('count').textContent = data.length;
+  $('tbody').innerHTML = data.slice(-50).reverse()
+    .map(d => `<tr><td>${fmtTime(d.t)}</td><td>${d.temp.toFixed(1)}</td><td>${d.hum.toFixed(0)}</td></tr>`).join('');
+}
+
+// BIOS식 키보드 단축키
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'SELECT' && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) return;
+  const sel = $('range'), k = e.key;
+  if ((k === 'c' || k === 'C') && !$('btnConnect').disabled) { connect(); }
+  else if (k === 'Escape' && !$('btnDisconnect').disabled) { disconnect(); }
+  else if (k === 'F10') { e.preventDefault(); $('btnCsv').click(); }
+  else if (k === 'Delete') { $('btnClear').click(); }
+  else if (k === 'ArrowLeft' || k === 'ArrowRight') {
+    e.preventDefault();
+    const n = sel.options.length;
+    sel.selectedIndex = (sel.selectedIndex + (k === 'ArrowRight' ? 1 : n - 1)) % n;
+    render();
+  }
+});
+
+window.addEventListener('resize', drawBoth);
+// ── PC Health Status: LibreHardwareMonitor 웹 서버(localhost:8085)에서 2초마다 읽기 ──
+const LHM_URL = 'http://localhost:8085/data.json';
+
+// PC 기록(CPU·GPU 온도, 메모리)도 새로고침해도 남도록 저장
+const PC_KEY = 'dht11_dashboard_pc_v1';
+const pcHist = [];             // {t, cpu, gpu, mem}
+let pcSaveTimer = null;
+try { for (const [t, cpu, gpu, mem] of JSON.parse(localStorage.getItem(PC_KEY) || '[]')) pcHist.push({ t, cpu, gpu, mem }); } catch {}
+function savePc() {
+  clearTimeout(pcSaveTimer);
+  pcSaveTimer = setTimeout(() => {
+    if (pcHist.length > 30000) pcHist.splice(0, pcHist.length - 30000);   // 약 17시간 분량
+    try { localStorage.setItem(PC_KEY, JSON.stringify(pcHist.map(d => [d.t, d.cpu, d.gpu, d.mem]))); } catch {}
+  }, 500);
+}
+function visiblePc() {
+  const sec = +$('range').value;
+  if (!sec || !pcHist.length) return pcHist;
+  const from = pcHist[pcHist.length - 1].t - sec * 1000;
+  return pcHist.filter(d => d.t >= from);
+}
+const num = v => parseFloat(String(v ?? '').replace(',', '.'));
+function flatten(node, hw = '', out = []) {
+  if (node.SensorId) out.push({ id: node.SensorId, text: node.Text, value: num(node.Value), raw: node.Value, hw });
+  const childHw = node.HardwareId ? node.Text : hw;   // 센서마다 소속 장치 이름(CPU/GPU 모델명) 기록
+  for (const c of node.Children || []) flatten(c, childHw, out);
+  return out;
+}
+const pick = (list, idRe, textRe) => list.find(s => idRe.test(s.id) && textRe.test(s.text));
+const level = (v, warn, hot) => v >= hot ? 'hot' : v >= warn ? 'warn' : 'ok';
+const TAG = { ok: '[ OK ]', warn: '[WARN]', hot: '[HOT!]' };
+
+function hwRow(name, s, unit, digits, lim) {
+  const v = s ? s.value : NaN;
+  const val = Number.isFinite(v) ? `${v.toFixed(digits)}<small> ${unit}</small>` : '--';
+  const tag = lim && Number.isFinite(v) ? (() => { const l = level(v, lim[0], lim[1]); return ` <span class="tag ${l}">${TAG[l]}</span>`; })() : '';
+  return `<div class="item"><span class="arrow">▶</span><span class="name">${name}</span><span class="lead"></span><span class="val">${val}${tag}</span></div>`;
+}
+function hwMeter(v, max, lim) {
+  if (!Number.isFinite(v)) return '';
+  const n = 20, on = Math.round(Math.max(0, Math.min(1, v / max)) * n);
+  const l = lim ? level(v, lim[0], lim[1]) : 'none';   // 사용률처럼 기준 없는 값은 중립색
+  return `<div class="meter lvl-${l}">${Array.from({ length: n }, (_, i) => `<i class="${i < on ? 'on' : ''}"></i>`).join('')}</div>`;
+}
+
+async function pollPC() {
+  try {
+    const res = await fetch(LHM_URL, { cache: 'no-store' });
+    const list = flatten(await res.json());
+    const CPU = /^\/(intelcpu|amdcpu)\//, GPU = /^\/gpu-(nvidia|amd|intel)\//;
+    const cpuT  = pick(list, /(intelcpu|amdcpu)\/\d+\/temperature/, /^(CPU Package|Core \(Tctl\/Tdie\)|Core Max)$/);
+    const cpuL  = pick(list, /(intelcpu|amdcpu)\/\d+\/load/, /^CPU Total$/);
+    const cpuP  = pick(list, /(intelcpu|amdcpu)\/\d+\/power/, /^(CPU )?Package$/);
+    const clocks = list.filter(s => CPU.test(s.id) && /\/clock\//.test(s.id) && /^(CPU )?Core #\d+$/.test(s.text));
+    const cpuC  = clocks.length ? { value: Math.max(...clocks.map(c => c.value)) } : null;
+    const cpuF  = pick(list, /\/fan\//, /^CPU Fan/);
+    const gpuT  = pick(list, /gpu-\w+\/\d+\/temperature/, /^GPU Core$/);
+    const gpuH  = pick(list, /gpu-\w+\/\d+\/temperature/, /^GPU Hot Spot$/);
+    const gpuL  = pick(list, /gpu-\w+\/\d+\/load/, /^GPU Core$/);
+    const gpuP  = pick(list, /gpu-\w+\/\d+\/power/, /^GPU (Package|Power)$/);
+    const ramL  = pick(list, /^\/ram\/load/, /^Memory$/);
+    const ramU  = pick(list, /^\/ram\/data/, /^Memory Used$/);
+    const ramA  = pick(list, /^\/ram\/data/, /^Memory Available$/);
+    const sysT  = pick(list, /^\/lpc\/.*temperature/, /^System$/);
+    const cpuName = (list.find(s => CPU.test(s.id)) || {}).hw || 'CPU';
+    const gpuName = (list.find(s => GPU.test(s.id)) || {}).hw || 'GPU';
+
+    $('pcCol1').innerHTML =
+      `<div class="hw">${cpuName}</div>` +
+      hwRow('<span class="tsw" style="background:'+COLORS.cpu+'"></span>CPU 온도', cpuT, '°C', 1, [75, 90]) +
+      hwRow('CPU 사용률', cpuL, '%', 1) + hwMeter(cpuL?.value, 100) +
+      hwRow('CPU 클럭 (최고)', cpuC, 'MHz', 0) +
+      hwRow('CPU 전력', cpuP, 'W', 1) +
+      hwRow('CPU 팬', cpuF, 'RPM', 0) +
+      hwRow('메인보드 온도', sysT, '°C', 1, [60, 75]);
+    $('pcCol2').innerHTML =
+      `<div class="hw">${gpuName}</div>` +
+      hwRow('<span class="tsw" style="background:'+COLORS.gpu+'"></span>GPU 온도', gpuT, '°C', 1, [75, 85]) +
+      hwRow('GPU 핫스팟', gpuH, '°C', 1, [90, 105]) +
+      hwRow('GPU 사용률', gpuL, '%', 1) + hwMeter(gpuL?.value, 100) +
+      hwRow('GPU 전력', gpuP, 'W', 1) +
+      hwRow('<span class="tsw" style="background:'+COLORS.mem+'"></span>메모리 사용', ramL, '%', 1) +
+      (ramU && ramA ? `<div class="item sub"><span class="name">사용 / 전체</span><span class="lead"></span><span class="val">${ramU.value.toFixed(1)} / ${(ramU.value + ramA.value).toFixed(1)} GB</span></div>` : '');
+    pcHist.push({ t: Date.now(), cpu: cpuT?.value ?? NaN, gpu: gpuT?.value ?? NaN, mem: ramL?.value ?? NaN });
+    savePc(); drawBoth();
+    $('pcHealth').style.display = '';
+    $('pcNote').className = 'pcnote';
+    $('pcNote').textContent = `LibreHardwareMonitor · ${fmtTime(Date.now())} 갱신`;
+  } catch (e) {
+    $('pcHealth').style.display = 'none';
+    $('pcNote').className = 'pcnote err';
+    $('pcNote').textContent = 'LibreHardwareMonitor에 연결할 수 없음 - 프로그램을 관리자 권한으로 켜 두세요 (localhost:8085)';
+  }
+}
+pollPC();
+setInterval(pollPC, 2000);
+
+loadData();
+render();
+if (data.length) setStatus(`저장된 데이터 ${data.length}개 불러옴 - C 키로 연결하면 이어서 기록합니다`);
+</script>
+</body>
+</html>
